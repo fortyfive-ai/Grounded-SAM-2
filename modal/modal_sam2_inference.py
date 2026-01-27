@@ -55,6 +55,7 @@ image = (
         "supervision>=0.22.0",
         "pycocotools",
         "pydantic",
+        "fastapi",
     )
     # Clone SAM2 repository
     .run_commands(
@@ -130,6 +131,9 @@ with image.imports():
         predict,
         load_image as gdino_load_image,
     )
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
 
 
 @app.cls(
@@ -477,6 +481,30 @@ class GroundedSAM2Service:
             cleanup_start = time.time()
             shutil.rmtree(temp_dir, ignore_errors=True)
             print(f"[TIMING VIDEO] Cleanup took {time.time() - cleanup_start:.3f}s")
+
+
+@app.function(
+    gpu="A100",
+    volumes={
+        CACHE_DIR: cache_volume,
+        CHECKPOINTS_DIR: checkpoints_volume,
+    },
+    timeout=3600,
+    scaledown_window=300,
+)
+@modal.asgi_app()
+def web_app():
+    """FastAPI web endpoint for HTTP-based inference."""
+    fastapi_app = FastAPI(title="Grounded-SAM-2 Inference")
+    service = GroundedSAM2Service()
+
+    @fastapi_app.post("/segment", response_model=DetectionResponse)
+    async def segment(request: DetectionRequest):
+        """Detect and segment objects in a single image via HTTP."""
+        result = service.detect_objects_first_frame.local(request)
+        return result
+
+    return fastapi_app
 
 
 # Local entrypoint for testing
